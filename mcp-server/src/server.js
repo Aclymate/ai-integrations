@@ -26,6 +26,7 @@ import { handler as calcDiet } from "./tools/calcs/tier1/calculateDietEmissions.
 import { handler as calcPet } from "./tools/calcs/tier1/calculatePetEmissions.js";
 // B-Tier1-recommender — 1 tool
 import { handler as recommendReductions } from "./tools/recommender/recommendEmissionsReductions.js";
+import { handleOAuthRoute } from "./oauth.js";
 import { authMiddleware, authMiddlewareForJsonRpc } from "./middleware/auth.js";
 import { detectSourceAgent } from "./middleware/sourceAgent.js";
 import { runAudited } from "./middleware/audit.js";
@@ -272,6 +273,10 @@ const httpServer = createServer(async (req, res) => {
   try {
     if (req.url === "/health" && req.method === "GET") {
       return sendJson(res, 200, { status: "ok" });
+    }
+
+    if (await handleOAuthRoute(req, res)) {
+      return;
     }
 
     const restRoute = restRouteHandlers[req.url];
