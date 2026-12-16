@@ -26,8 +26,7 @@ const DEFAULT_REDIRECT_HOSTS = [
   "platform.openai.com",
   "claude.ai",
   "claude.com",
-  "gemini.google.com",
-  "google.com"
+  "gemini.google.com"
 ];
 
 const getSecret = () => process.env.MCP_OAUTH_SECRET || "";
@@ -171,7 +170,9 @@ const isAllowedRedirectUri = (uri) => {
   if (u.protocol !== "https:") {
     return false;
   }
-  return allowedRedirectHosts().some((h) => host === h || host.endsWith(`.${h}`));
+  // Exact host match only. Suffix matching would admit user-hosted subdomains (e.g.
+  // sites.google.com), letting an attacker register a client whose redirect they own.
+  return allowedRedirectHosts().includes(host);
 };
 
 // ---- metadata -------------------------------------------------------------
@@ -230,6 +231,13 @@ const handleRegister = async (req, res) => {
 const FIELDS = ["client_id", "redirect_uri", "state", "code_challenge"];
 
 const renderConsent = (res, params, clientName, error) => {
+  const redirectHost = (() => {
+    try {
+      return new URL(params.redirect_uri).host;
+    } catch {
+      return "";
+    }
+  })();
   const hidden = FIELDS.map(
     (f) =>
       `<input type="hidden" name="${f}" value="${escapeHtml(params[f] || "")}">`
@@ -246,6 +254,7 @@ button{margin-top:14px;width:100%;padding:11px;border:0;border-radius:8px;backgr
 .err{color:#b3261e;font-size:14px}
 </style></head><body><main>
 <h1>Connect ${escapeHtml(clientName)} to Aclymate</h1>
+<p>This app will return to <b>${escapeHtml(redirectHost)}</b>. If that is not the app you started from, close this page.</p>
 <p>Paste your Aclymate API key to let this app read your account's emissions data. You can revoke access anytime by revoking the key in Aclymate.</p>
 ${error ? `<p class="err">${escapeHtml(error)}</p>` : ""}
 <form method="post" action="/oauth/authorize" autocomplete="off">
