@@ -6,6 +6,12 @@ import {
   buildScoutPlaceholderAuth
 } from "../authContract.js";
 import {
+  isOAuthEnabled,
+  isOAuthAccessToken,
+  resolveAccessTokenToApiKey,
+  buildWwwAuthenticate
+} from "../oauth.js";
+import {
   buildErrorEnvelope,
   sendJson,
   UPGRADE_HINT_URL
@@ -134,6 +140,36 @@ const denyJsonRpc = (res, code) => {
   });
 };
 
+// OAuth-capable clients (ChatGPT, Gemini app) only start their sign-in flow on a real
+// HTTP 401 carrying WWW-Authenticate -> resource metadata. Unlike the JSON-RPC-200
+// path above (which exists for mcp-remote), this is used only for OAuth tokens that are
+// expired/forged, and for anonymous callers whose User-Agent matches
+// MCP_OAUTH_CHALLENGE_UA (comma list, default empty = anonymous tier-1 stays open).
+const denyOAuthChallenge = (res, errorCode) => {
+  res.writeHead(401, {
+    "Content-Type": "application/json",
+    "WWW-Authenticate": buildWwwAuthenticate(errorCode)
+  });
+  res.end(
+    JSON.stringify({
+      error: errorCode || "unauthorized",
+      error_description: "Sign in with Aclymate to use this tool."
+    })
+  );
+};
+
+const shouldChallengeAnonymous = (req) => {
+  if (!isOAuthEnabled()) {
+    return false;
+  }
+  const needles = (process.env.MCP_OAUTH_CHALLENGE_UA || "")
+    .split(",")
+    .map((n) => n.trim().toLowerCase())
+    .filter(Boolean);
+  const ua = (req.headers?.["user-agent"] || "").toLowerCase();
+  return needles.some((n) => ua.includes(n));
+};
+
 const resolveBearerAuth = async (token, req) => {
   const result = await resolveApiKey(token);
   if (result.ok) {
@@ -162,7 +198,19 @@ const authMiddleware = async (req, res, { protocol = "envelope" } = {}) => {
     return { proceed: false };
   }
 
-  const token = extractBearerToken(req);
+  let token = extractBearerToken(req);
+  if (!token && protocol === "jsonrpc" && shouldChallengeAnonymous(req)) {
+    denyOAuthChallenge(res, null);
+    return { proceed: false };
+  }
+  if (token && isOAuthEnabled() && isOAuthAccessToken(token)) {
+    const apiKey = resolveAccessTokenToApiKey(token);
+    if (!apiKey) {
+      denyOAuthChallenge(res, "invalid_token");
+      return { proceed: false };
+    }
+    token = apiKey;
+  }
   if (!token) {
     req.auth = buildAnonymousAuth(req, {
       meteringBypass: resolveMeteringBypass(req)
